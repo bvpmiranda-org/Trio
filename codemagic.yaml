@@ -58,6 +58,9 @@ workflows:
           File.write(stage_file, 'compile')
           """ + s[b:]
           s = s.replace("setup_ci if ENV['CI']", "nil").replace('code_sign_identity: "iPhone Distribution"', 'code_sign_identity: "Apple Distribution"')
+          gym = s.index("    gym(", start)
+          assert gym < s.index("lane :release", start)
+          s = s[:gym] + s[gym:].replace("gym(", 'gym(\n      export_options: { signingStyle: "manual", provisioningProfiles: mapping },', 1)
           p.write_text(s)
           PY
           ruby -c fastlane/Fastfile
