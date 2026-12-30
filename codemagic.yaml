@@ -1,73 +1,79 @@
 workflows:
-  archive:
+  archive: &archive
     name: Trio signed build only
     instance_type: mac_mini_m2
     max_build_duration: 90
     environment:
       xcode: latest
-      groups:
-        - ios_signing
+      ios_signing:
+        provisioning_profiles:
+          - cm_trio_app
+          - cm_trio_live
+          - cm_trio_complication
+          - cm_trio_watch
+        certificates:
+          - cm_loopfollow_trio
+      vars:
+        TEAMID: "2KY9XGGV2T"
+    integrations:
+      app_store_connect: "LoopFollow and Trio"
     scripts:
-      - name: Prepare and build Trio
+      - &build
+        name: Build Trio with independent signing
         script: |
           #!/bin/bash
           set -euo pipefail
           cd "$CM_BUILD_DIR"
-          [[ "$CM_BRANCH" == codemagic ]] || { echo "Select codemagic"; exit 1; }
-          xcodebuild -version
-          xcodebuild -version | grep -Eq '^Xcode 27\.' || { echo "Select an Xcode 27 image"; exit 1; }
-          for key in TEAMID GH_PAT FASTLANE_KEY_ID FASTLANE_ISSUER_ID FASTLANE_KEY MATCH_PASSWORD; do
-            [[ -n "${!key:-}" ]] || { echo "Missing $key"; exit 1; }
-          done
+          [[ "$CM_BRANCH" == codemagic ]] || exit 1
+          unset GH_PAT MATCH_PASSWORD
           export CI=true GITHUB_WORKSPACE="$PWD" GITHUB_REPOSITORY_OWNER=bvpmiranda-org
-          export GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=bvpmiranda-org/Trio GITHUB_REF_NAME=codemagic
           git submodule update --init --recursive
           if compgen -G 'patches/*' >/dev/null; then
             git apply --allow-empty --whitespace=fix patches/*
           fi
-          bundle config set --local path vendor/bundle
           bundle install
-          printer="$(bundle show fastlane)/match/lib/match/table_printer.rb"
-          test -f "$printer"
-          sed -i '' '/puts(Terminal::Table.new(params))/d' "$printer"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("fastlane/Fastfile")
+          s = p.read_text()
+          start = s.index("  lane :build_trio do")
+          a = s.index("    File.write(stage_file, 'match')", start)
+          b = s.index("    update_code_signing_settings(", a)
+          assert "match(" in s[a:b] and "lane :" not in s[a:b]
+          s = s[:a] + """mapping = {
+            BUNDLE_ID => "CM Trio App 20261230",
+            "#{BUNDLE_ID}.LiveActivity" => "CM Trio Live 20261230",
+            "#{BUNDLE_ID}.watchkitapp" => "CM Trio Watch 20261230",
+            "#{BUNDLE_ID}.watchkitapp.TrioWatchComplication" => "CM Trio Complication 20261230"
+          }
+          profiles = Dir.glob(File.expand_path("~/Library/MobileDevice/Provisioning Profiles/*.mobileprovision")) + Dir.glob(File.expand_path("~/Library/Developer/Xcode/UserData/Provisioning Profiles/*.mobileprovision"))
+          installed = profiles.map { |path| FastlaneCore::ProvisioningProfile.parse(path) }
+          mapping.each do |id, name|
+            profile = installed.find { |item| item["Name"] == name }
+            UI.user_error!("Missing #{name}") unless profile
+            next if id.end_with?(".LiveActivity")
+            groups = Array(profile.dig("Entitlements", "com.apple.security.application-groups"))
+            UI.user_error!("Missing Trio app group for #{id}") unless groups.include?(xcconfig["TRIO_APP_GROUP_ID"])
+          end
+          File.write(stage_file, 'compile')
+          """ + s[b:]
+          s = s.replace("setup_ci if ENV['CI']", "nil").replace('code_sign_identity: "iPhone Distribution"', 'code_sign_identity: "Apple Distribution"')
+          p.write_text(s)
+          PY
+          ruby -c fastlane/Fastfile
+          export FASTLANE_KEY="${APP_STORE_CONNECT_PRIVATE_KEY:?}" FASTLANE_ISSUER_ID="${APP_STORE_CONNECT_ISSUER_ID:?}" FASTLANE_KEY_ID="${APP_STORE_CONNECT_KEY_IDENTIFIER:?}"
           bundle exec fastlane build_trio
           test -s Trio.ipa
     artifacts:
-      - "Trio.ipa"
+      - Trio.ipa
   testflight:
+    <<: *archive
     name: Trio build and upload to TestFlight
-    instance_type: mac_mini_m2
-    max_build_duration: 90
-    environment:
-      xcode: latest
-      groups:
-        - ios_signing
     scripts:
-      - name: Prepare and build Trio and upload to TestFlight
+      - *build
+      - name: Upload to TestFlight
         script: |
-          #!/bin/bash
-          set -euo pipefail
-          cd "$CM_BUILD_DIR"
-          [[ "$CM_BRANCH" == codemagic ]] || { echo "Select codemagic"; exit 1; }
-          xcodebuild -version
-          xcodebuild -version | grep -Eq '^Xcode 27\.' || { echo "Select an Xcode 27 image"; exit 1; }
-          for key in TEAMID GH_PAT FASTLANE_KEY_ID FASTLANE_ISSUER_ID FASTLANE_KEY MATCH_PASSWORD; do
-            [[ -n "${!key:-}" ]] || { echo "Missing $key"; exit 1; }
-          done
-          export CI=true GITHUB_WORKSPACE="$PWD" GITHUB_REPOSITORY_OWNER=bvpmiranda-org
-          export GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=bvpmiranda-org/Trio GITHUB_REF_NAME=codemagic
-          git submodule update --init --recursive
-          if compgen -G 'patches/*' >/dev/null; then
-            git apply --allow-empty --whitespace=fix patches/*
-          fi
-          bundle config set --local path vendor/bundle
-          bundle install
-          printer="$(bundle show fastlane)/match/lib/match/table_printer.rb"
-          test -f "$printer"
-          sed -i '' '/puts(Terminal::Table.new(params))/d' "$printer"
-          bundle exec fastlane build_trio
-          test -s Trio.ipa
+          export GITHUB_WORKSPACE="$CM_BUILD_DIR"
+          export FASTLANE_KEY="${APP_STORE_CONNECT_PRIVATE_KEY:?}" FASTLANE_ISSUER_ID="${APP_STORE_CONNECT_ISSUER_ID:?}" FASTLANE_KEY_ID="${APP_STORE_CONNECT_KEY_IDENTIFIER:?}"
           bundle exec fastlane release
-    artifacts:
-      - "Trio.ipa"
 
