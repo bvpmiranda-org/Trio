@@ -61,7 +61,25 @@ workflows:
           p.write_text(s)
           PY
           ruby -c fastlane/Fastfile
-          export FASTLANE_KEY="${APP_STORE_CONNECT_PRIVATE_KEY:?}" FASTLANE_ISSUER_ID="${APP_STORE_CONNECT_ISSUER_ID:?}" FASTLANE_KEY_ID="${APP_STORE_CONNECT_KEY_IDENTIFIER:?}"
+          set -eo pipefail
+          FASTLANE_KEY="$(ruby - <<'RUBY'
+          require "openssl"
+          require "base64"
+          raw = ENV.fetch("APP_STORE_CONNECT_PRIVATE_KEY").strip
+          path = raw.sub(/\A@?file:(?:\/\/)?/, "").sub(/\A@/, "")
+          if path.start_with?("/") && path.bytesize < 1024 && !path.include?("\n") && File.file?(path)
+            raw = File.read(path)
+          end
+          raw = raw.gsub('\\n', "\n").strip
+          unless raw.include?("-----BEGIN")
+            raw = Base64.strict_decode64(raw.gsub(/\s/, ""))
+          end
+          key = OpenSSL::PKey.read(raw)
+          abort "Expected an Apple EC private key" unless key.is_a?(OpenSSL::PKey::EC) && key.private?
+          print key.to_pem
+          RUBY
+          )"
+          export FASTLANE_KEY FASTLANE_ISSUER_ID="${APP_STORE_CONNECT_ISSUER_ID:?}" FASTLANE_KEY_ID="${APP_STORE_CONNECT_KEY_IDENTIFIER:?}"
           bundle exec fastlane build_trio
           test -s Trio.ipa
     artifacts:
@@ -74,6 +92,24 @@ workflows:
       - name: Upload to TestFlight
         script: |
           export GITHUB_WORKSPACE="$CM_BUILD_DIR"
-          export FASTLANE_KEY="${APP_STORE_CONNECT_PRIVATE_KEY:?}" FASTLANE_ISSUER_ID="${APP_STORE_CONNECT_ISSUER_ID:?}" FASTLANE_KEY_ID="${APP_STORE_CONNECT_KEY_IDENTIFIER:?}"
+          set -eo pipefail
+          FASTLANE_KEY="$(ruby - <<'RUBY'
+          require "openssl"
+          require "base64"
+          raw = ENV.fetch("APP_STORE_CONNECT_PRIVATE_KEY").strip
+          path = raw.sub(/\A@?file:(?:\/\/)?/, "").sub(/\A@/, "")
+          if path.start_with?("/") && path.bytesize < 1024 && !path.include?("\n") && File.file?(path)
+            raw = File.read(path)
+          end
+          raw = raw.gsub('\\n', "\n").strip
+          unless raw.include?("-----BEGIN")
+            raw = Base64.strict_decode64(raw.gsub(/\s/, ""))
+          end
+          key = OpenSSL::PKey.read(raw)
+          abort "Expected an Apple EC private key" unless key.is_a?(OpenSSL::PKey::EC) && key.private?
+          print key.to_pem
+          RUBY
+          )"
+          export FASTLANE_KEY FASTLANE_ISSUER_ID="${APP_STORE_CONNECT_ISSUER_ID:?}" FASTLANE_KEY_ID="${APP_STORE_CONNECT_KEY_IDENTIFIER:?}"
           bundle exec fastlane release
 
