@@ -96,7 +96,7 @@ workflows:
         script: |
           export GITHUB_WORKSPACE="$CM_BUILD_DIR"
           set -eo pipefail
-          FASTLANE_KEY="$(ruby - <<'RUBY'
+          FASTLANE_KEY="$(ruby - <<'RUBY' | openssl pkcs8 -topk8 -nocrypt
           require "openssl"
           require "base64"
           raw = ENV.fetch("APP_STORE_CONNECT_PRIVATE_KEY").strip
@@ -115,4 +115,3 @@ workflows:
           )"
           export FASTLANE_KEY FASTLANE_ISSUER_ID="${APP_STORE_CONNECT_ISSUER_ID:?}" FASTLANE_KEY_ID="${APP_STORE_CONNECT_KEY_IDENTIFIER:?}"
           bundle exec fastlane release
-
